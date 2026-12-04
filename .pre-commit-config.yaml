@@ -100,6 +100,12 @@ repos:
     hooks:
       - id: codespell
 
+  # Requires a mirror, primary repo lacks .pre-commit-hooks.yaml
+  - repo: https://github.com/DetachHead/basedpyright-prek-mirror
+    rev: a11caebebdbf797e1e96611123db279b334a7675  # frozen: 1.40.2
+    hooks:
+      - id: basedpyright
+
   - repo: https://github.com/python-jsonschema/check-jsonschema
     rev: d1da4c0f8c655437c971dd11256394e34b4dbedd  # frozen: 0.40.0
     hooks:
