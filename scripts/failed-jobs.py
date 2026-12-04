@@ -32,7 +32,8 @@ import time
 import unicodedata
 import urllib.request
 from collections.abc import Callable, Mapping
-from typing import Any, TextIO
+from http.client import HTTPResponse
+from typing import TextIO, cast
 
 MAX_ITEMS = 10
 MAX_MESSAGE_CHARS = 200
@@ -47,18 +48,26 @@ REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 NUMBER = re.compile(r"^[1-9][0-9]*$")
 JOB_URL = re.compile(r"^https://\S+$")
 
-Fetch = Callable[[str], Any]
+Fetch = Callable[[str], object]
 
 
 class ApiError(Exception):
     """The API returned something this script cannot use."""
 
 
+def as_object(value: object) -> Mapping[str, object] | None:
+    """Return value as a JSON object, or None when it is not one."""
+    if isinstance(value, dict):
+        # JSON object keys are always strings.
+        return cast("Mapping[str, object]", value)
+    return None
+
+
 def clean(text: object, limit: int) -> str:
     """Collapse text to one line without control characters, capped."""
     if not isinstance(text, str):
         return ""
-    kept = []
+    kept: list[str] = []
     for char in text:
         if char.isspace():
             kept.append(" ")
@@ -70,25 +79,27 @@ def clean(text: object, limit: int) -> str:
     return line
 
 
-def pages(fetch: Fetch, path: str, key: str | None) -> list[Any]:
+def pages(fetch: Fetch, path: str, key: str | None) -> list[object]:
     """Return every entry of a paginated listing.
 
     Raises ApiError when the listing runs past MAX_PAGES, so a partial
     result is never reported as the whole.
     """
-    entries: list[Any] = []
+    entries: list[object] = []
     for page in range(1, MAX_PAGES + 1):
         body = fetch(f"{path}?per_page={PER_PAGE}&page={page}")
-        batch = body.get(key) if key and isinstance(body, dict) else body
+        listing = as_object(body) if key else None
+        batch = listing.get(key) if key and listing is not None else body
         if not isinstance(batch, list):
             raise ApiError(f"unexpected response from {path}")
-        entries.extend(batch)
-        if len(batch) < PER_PAGE:
+        listed = cast("list[object]", batch)
+        entries.extend(listed)
+        if len(listed) < PER_PAGE:
             return entries
     raise ApiError(f"more than {MAX_PAGES} pages from {path}")
 
 
-def job_items(fetch: Fetch, repo: str, job: Mapping[str, Any]) -> list[str]:
+def job_items(fetch: Fetch, repo: str, job: Mapping[str, object]) -> list[str]:
     """Return the errors block items for one failed job."""
     name = clean(job.get("name"), MAX_NAME_CHARS) or "unnamed job"
     url = clean(job.get("html_url"), 500)
@@ -99,9 +110,8 @@ def job_items(fetch: Fetch, repo: str, job: Mapping[str, Any]) -> list[str]:
     annotations = pages(fetch, f"/repos/{repo}/check-runs/{job_id}/annotations", None)
     messages = [
         clean(annotation.get("message"), MAX_MESSAGE_CHARS)
-        for annotation in annotations
-        if isinstance(annotation, dict)
-        and annotation.get("annotation_level") == "failure"
+        for annotation in map(as_object, annotations)
+        if annotation is not None and annotation.get("annotation_level") == "failure"
     ]
     messages = [message for message in messages if message]
     specific = [m for m in messages if not GENERIC_ANNOTATION.match(m)]
@@ -116,8 +126,8 @@ def collect_items(fetch: Fetch, repo: str, run_id: str, attempt: str) -> list[st
     """Return an item per failure annotation of the run attempt's failed jobs."""
     path = f"/repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs"
     items: list[str] = []
-    for job in pages(fetch, path, "jobs"):
-        if isinstance(job, dict) and job.get("conclusion") in FAILED_CONCLUSIONS:
+    for job in map(as_object, pages(fetch, path, "jobs")):
+        if job is not None and job.get("conclusion") in FAILED_CONCLUSIONS:
             items.extend(job_items(fetch, repo, job))
     return items
 
@@ -133,7 +143,7 @@ def api_fetcher(api_url: str, token: str) -> Fetch:
     """Return a fetch function for the REST API under a shared deadline."""
     deadline = time.monotonic() + DEADLINE_SECONDS
 
-    def fetch(path: str) -> Any:
+    def fetch(path: str) -> object:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise ApiError("timed out reading the run's jobs")
@@ -146,8 +156,12 @@ def api_fetcher(api_url: str, token: str) -> Fetch:
             },
         )
         timeout = min(TIMEOUT_SECONDS, remaining)
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            return json.load(response)
+        # urlopen is typed Any; an https URL always yields an HTTPResponse.
+        response = cast(
+            "HTTPResponse", urllib.request.urlopen(request, timeout=timeout)
+        )
+        with response:
+            return cast("object", json.load(response))
 
     return fetch
 
@@ -180,9 +194,9 @@ def main(
         # The type alone: an exception's text can quote the response.
         print(
             "::warning title=Errors block omitted::Could not read the failed"
-            f" jobs of this run ({type(error).__name__}); the review carries"
-            " no errors block. 'report-annotations' needs 'actions: read'"
-            " and 'checks: read'.",
+            + f" jobs of this run ({type(error).__name__}); the review carries"
+            + " no errors block. 'report-annotations' needs 'actions: read'"
+            + " and 'checks: read'.",
             file=err,
         )
         return 0

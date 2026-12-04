@@ -61,6 +61,10 @@ exit "${status}"
 class Sent:
     """The outcome of one run of the script."""
 
+    result: subprocess.CompletedProcess[str]
+    calls: list[list[str]]
+    outputs: dict[str, str]
+
     def __init__(
         self,
         result: subprocess.CompletedProcess[str],
@@ -84,11 +88,13 @@ def send(responses: list[tuple[int, str]], **overrides: str) -> Sent:
         bin_dir.mkdir()
         state.mkdir()
         fake = bin_dir / "ssh"
-        fake.write_text(FAKE_SSH, encoding="utf-8")
+        _ = fake.write_text(FAKE_SSH, encoding="utf-8")
         fake.chmod(0o755)
         for number, (status, stderr) in enumerate(responses, start=1):
-            Path(state, f"status.{number}").write_text(str(status), encoding="utf-8")
-            Path(state, f"stderr.{number}").write_text(stderr, encoding="utf-8")
+            _ = Path(state, f"status.{number}").write_text(
+                str(status), encoding="utf-8"
+            )
+            _ = Path(state, f"stderr.{number}").write_text(stderr, encoding="utf-8")
         output = Path(tmp, "github_output")
         output.touch()
         env = {
@@ -111,10 +117,10 @@ def send(responses: list[tuple[int, str]], **overrides: str) -> Sent:
             encoding="utf-8",
             check=False,
         )
-        calls = []
+        calls: list[list[str]] = []
         for args in sorted(state.glob("args.*"), key=lambda p: int(p.suffix[1:])):
             calls.append(args.read_text(encoding="utf-8").split("\0")[:-1])
-        outputs = {}
+        outputs: dict[str, str] = {}
         for line in output.read_text(encoding="utf-8").splitlines():
             name, _, value = line.partition("=")
             outputs[name] = value
@@ -209,4 +215,4 @@ class SendReviewTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    _ = unittest.main()

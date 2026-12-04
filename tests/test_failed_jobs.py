@@ -14,9 +14,9 @@ import os
 import subprocess
 import sys
 import unittest
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import ModuleType
-from typing import Any
+from typing import NoReturn, Protocol, TextIO, cast
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "failed-jobs.py"
 REPO = "onap/cps"
@@ -31,17 +31,32 @@ ENV = {
 }
 
 
-def load() -> ModuleType:
+class FailedJobs(Protocol):
+    """The part of the script's interface these tests call."""
+
+    def main(
+        self,
+        env: Mapping[str, str],
+        fetch: Callable[[str], object] | None,
+        out: TextIO,
+        err: TextIO,
+    ) -> int:
+        """Print the errors block items; see the script."""
+        ...
+
+
+def load() -> FailedJobs:
     """Import the script, which has no importable module name."""
     spec = importlib.util.spec_from_file_location("failed_jobs", SCRIPT)
     if spec is None or spec.loader is None:
         raise ImportError(SCRIPT)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module
+    # The checker sees a bare ModuleType; widen it before narrowing.
+    return cast("FailedJobs", cast("object", module))
 
 
-def job(job_id: int, name: str, conclusion: str | None) -> dict[str, Any]:
+def job(job_id: int, name: str, conclusion: str | None) -> dict[str, object]:
     """Return a job as the jobs endpoint lists it."""
     return {
         "id": job_id,
@@ -60,9 +75,9 @@ class FakeApi:
     """Serve fixture responses keyed by path, recording each request."""
 
     def __init__(
-        self, jobs: list[dict[str, Any]], annotations: dict[int, list[Any]]
+        self, jobs: list[dict[str, object]], annotations: dict[int, list[object]]
     ) -> None:
-        self.responses: dict[str, Any] = {
+        self.responses: dict[str, object] = {
             f"{JOBS}?per_page=100&page=1": {"total_count": len(jobs), "jobs": jobs}
         }
         for job_id, entries in annotations.items():
@@ -70,12 +85,14 @@ class FakeApi:
             self.responses[f"{path}?per_page=100&page=1"] = entries
         self.requests: list[str] = []
 
-    def __call__(self, path: str) -> Any:
+    def __call__(self, path: str) -> object:
         self.requests.append(path)
         return self.responses[path]
 
 
-def run(api: Any, env: dict[str, str] | None = None) -> tuple[int, str, str]:
+def run(
+    api: Callable[[str], object], env: dict[str, str] | None = None
+) -> tuple[int, str, str]:
     """Run main() against api; return its status, stdout and stderr."""
     out, err = io.StringIO(), io.StringIO()
     status = load().main(ENV if env is None else env, api, out, err)
@@ -178,7 +195,7 @@ class FailedJobsTest(unittest.TestCase):
         self.assertNotIn(f"{path}?per_page=100&page=11", api.requests)
 
     def test_api_failure_degrades_to_warning(self) -> None:
-        def broken(path: str) -> Any:
+        def broken(_path: str) -> NoReturn:
             raise OSError("HTTP Error 403: Resource not accessible by integration")
 
         for api in (broken, FakeApi([job(1, "Build", "failure")], {})):
@@ -211,4 +228,4 @@ class FailedJobsTest(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    _ = unittest.main()
