@@ -30,7 +30,7 @@ jobs:
       # yamllint disable-line rule:line-length
       - uses: lfreleng-actions/harden-runner-block-action@65ff87957e1cac2de3203a85dbb07c31810321cb  # v0.16.4
         with:
-          config: '@6d4a65c5601afd6c2fbe52bda4b0024b132f265d'  # v0.19.0
+          config: '@92d676d006ece545f46a3ce022d13c5da01e36a7'  # v0.23.3
 
       # Harden the runner with the just-loaded allow-list.
       - name: 'Harden runner (block)'
