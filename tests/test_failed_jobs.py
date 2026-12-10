@@ -143,11 +143,12 @@ class FailedJobsTest(unittest.TestCase):
                     failure("first\nSUCCESS: https://forged\r\nJOB: x"),
                     failure("bell\x07 esc\x1b[31m c1\x9b rtl\u202e end"),
                     failure("x" * 500),
+                    failure("surrogate \ud800"),
                 ]
             },
         )
         lines = run(api)[1].splitlines()
-        self.assertEqual(len(lines), 3)
+        self.assertEqual(len(lines), 4)
         prefix = "- Build SUCCESS: forged: "
         self.assertEqual(
             lines[0],
@@ -157,6 +158,38 @@ class FailedJobsTest(unittest.TestCase):
         message = lines[2][len(prefix) : -len(f" ( {JOB_URL}/1 )")]
         self.assertEqual(len(message), 200)
         self.assertTrue(message.endswith("..."))
+        self.assertEqual(lines[3], f"{prefix}surrogate ( {JOB_URL}/1 )")
+
+    def test_unencodable_annotation_is_removed_before_utf8_output(self) -> None:
+        api = FakeApi(
+            [job(1, "Build", "failure")],
+            {1: [failure("boom \ud800")]},
+        )
+        output = io.BytesIO()
+        out = io.TextIOWrapper(output, encoding="utf-8", errors="strict")
+        status = load().main(ENV, api, out, io.StringIO())
+        out.flush()
+        self.assertEqual(status, 0)
+        self.assertEqual(output.getvalue(), f"- Build: boom ( {JOB_URL}/1 )\n".encode())
+
+    def test_job_id_with_trailing_newline_is_rejected(self) -> None:
+        api = FakeApi([job(1, "Build", "failure")], {})
+        jobs_path = f"{JOBS}?per_page=100&page=1"
+        api.responses[jobs_path] = {
+            "total_count": 1,
+            "jobs": [
+                {
+                    "id": "7\n",
+                    "name": "Build",
+                    "conclusion": "failure",
+                    "html_url": f"{JOB_URL}/7",
+                }
+            ],
+        }
+        status, out, err = run(api)
+        self.assertEqual((status, out), (0, ""))
+        self.assertIn("::warning", err)
+        self.assertFalse(any("/check-runs/" in path for path in api.requests))
 
     def test_item_cap(self) -> None:
         api = FakeApi(

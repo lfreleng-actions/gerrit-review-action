@@ -381,6 +381,11 @@ The action performs the following steps:
    (`scripts/send-review.sh`), retrying without labels when the change
    has closed (see [Closed Changes](#closed-changes))
 
+The Atheris harnesses in `tests/` fuzz annotation cleaning and failed-job
+output. With Atheris installed, run `python3 tests/fuzz_failed_jobs_clean.py
+-max_total_time=60` or `python3 tests/fuzz_failed_jobs_main.py
+-max_total_time=60`. The unit suite replays their seeds without Atheris.
+
 ## Status Messages
 
 All reviews include a status message linking back to the GitHub Actions run:
