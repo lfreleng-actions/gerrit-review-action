@@ -45,7 +45,7 @@ DEADLINE_SECONDS = 60
 FAILED_CONCLUSIONS = {"failure", "timed_out", "cancelled"}
 GENERIC_ANNOTATION = re.compile(r"^Process completed with exit code \d+\.$")
 REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-NUMBER = re.compile(r"^[1-9][0-9]*$")
+NUMBER = re.compile(r"^[1-9][0-9]*\Z")
 JOB_URL = re.compile(r"^https://\S+$")
 
 Fetch = Callable[[str], object]
@@ -71,7 +71,7 @@ def clean(text: object, limit: int) -> str:
     for char in text:
         if char.isspace():
             kept.append(" ")
-        elif unicodedata.category(char) not in ("Cc", "Cf"):
+        elif unicodedata.category(char) not in ("Cc", "Cf", "Cs"):
             kept.append(char)
     line = " ".join("".join(kept).split())
     if len(line) > limit:
